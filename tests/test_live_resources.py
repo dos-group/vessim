@@ -1,5 +1,6 @@
 import socket
 from threading import Event
+from unittest.mock import Mock
 
 import pytest
 
@@ -89,6 +90,39 @@ def test_failed_prometheus_setup_starts_no_worker(monkeypatch):
         env.run(0.01)
     assert signal._thread is None
     assert signal._stop.is_set()
+
+
+def test_watttime_returns_percentile_for_scheduling(monkeypatch):
+    requests = pytest.importorskip("requests")
+    signal = vs.WatttimeSignal("user", "password", region="CAISO_NORTH")
+    monkeypatch.setattr(signal, "_get_token", lambda: "token")
+    response = Mock()
+    response.json.return_value = {
+        "meta": {"units": "percentile", "signal_type": "co2_moer"},
+        "data": [{"value": 37.1}],
+    }
+    get = Mock(return_value=response)
+    monkeypatch.setattr(requests, "get", get)
+    assert signal._fetch_current_value() == 37.1
+    assert get.call_args.args[0].endswith("/v3/signal-index")
+
+
+def test_watttime_index_rejected_before_emissions_recording(monkeypatch):
+    pytest.importorskip("requests")
+    signal = vs.WatttimeSignal("user", "password", region="CAISO_NORTH")
+    monkeypatch.setattr(signal, "_initialize", lambda: pytest.fail("Unexpected WattTime login"))
+    env = vs.Environment.live()
+    env.add_microgrid(
+        [vs.Consumer("load", 100)],
+        [vs.GridConnection()],
+        name="site",
+        grid_signals={"index": signal},
+    )
+    env.add_controller(
+        vs.Recorder(custom_metrics={"emissions": vs.GridImportEmissions("site", "index")})
+    )
+    with pytest.raises(ValueError, match="percentile.*kgCO2e/kWh"):
+        env.run(1)
 
 
 def test_watttime_initialization_is_deferred_and_failure_is_cleaned_up(monkeypatch):

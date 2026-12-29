@@ -81,6 +81,7 @@ recorder = env.add_controller(vs.Recorder(custom_metrics={
 ```
 
 These calculations combine imported electricity with your signals, which can also be [traces](signals.md#trace-signals) that vary over time.
+Use a carbon intensity in kgCO₂e/kWh. `GridImportEmissions` rejects the [WattTime percentile index](signals.md#live-signals).
 After the run, read `cost` and `emissions` alongside the standard metrics for `site`.
 [`vs.ElectricityExportRevenue`](../api_reference/recorder.md#vessim.ElectricityExportRevenue) can account for electricity sales using a separate export-price signal.
 

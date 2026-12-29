@@ -6,6 +6,8 @@ import math
 from datetime import datetime
 from typing import TYPE_CHECKING, Optional
 
+from vessim.signal import WatttimeSignal
+
 if TYPE_CHECKING:
     from vessim.environment import Environment
     from vessim.microgrid import MicrogridState
@@ -151,3 +153,14 @@ class GridImportEmissions(_GridIntegral):
             -1,
             "Emissions associated with imported electricity",
         )
+
+    def start(self, environment: Environment) -> None:
+        """Check the emissions factor before starting live measurements."""
+        super().start(environment)
+        assert self.microgrid is not None
+        signals = environment.microgrids[self.microgrid].grid_signals
+        if signals and isinstance(signals[self.signal], WatttimeSignal):
+            raise ValueError(
+                f"Grid signal '{self.signal}' supplies a WattTime percentile. "
+                "GridImportEmissions requires an emissions rate in kgCO2e/kWh."
+            )
