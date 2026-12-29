@@ -6,6 +6,22 @@ import pytest
 import vessim as vs
 
 
+def test_live_reserve_change_preserves_dispatched_energy():
+    battery = vs.SimpleBattery("battery", 1, initial_soc=0.5)
+
+    class RaiseReserve(vs.Controller):
+        def step(self, now, states):
+            battery.min_soc = 0.45
+
+    env = vs.Environment.live()
+    env.add_microgrid([vs.Consumer("load", 3600)], [battery, vs.GridConnection()], name="site")
+    env.add_controller(RaiseReserve())
+    rec = env.add_controller(vs.Recorder())
+    env.run(0.1)
+    assert rec.metrics["microgrids"]["site"]["grid_import"] == 0
+    assert battery.charge_level == pytest.approx(0.4)
+
+
 def test_signal_worker_stops_after_run_and_after_interruption():
     for interrupted in (False, True):
         fetched = Event()
