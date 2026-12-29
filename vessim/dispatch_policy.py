@@ -26,9 +26,10 @@ class DispatchPolicy(ABC):
     ) -> None:
         """Assign feasible resource setpoints that fully balance the power delta.
 
-        No value is returned. Microgrid validates setpoints and requires an exactly
-        zero remaining delta after subtracting powers in resource order. Neither
-        unmet demand nor surplus is accepted. Curtailment is not implicit.
+        No value is returned. Microgrid validates setpoints and checks that
+        subtracting them in resource order leaves zero or that their sum
+        computed with math.fsum equals p_delta. Unmet demand and unabsorbed
+        surplus raise an error.
 
         Args:
             p_delta: Power imbalance in W. Positive means excess power.
@@ -94,9 +95,7 @@ class DefaultDispatchPolicy(DispatchPolicy):
             max(lo, min(hi, self.charge_power if force else 0))
             for (lo, hi), force in zip(ranges, fixed)
         ]
-        # Reserve mandatory/fixed power from resources later in the list. Keep
-        # the allocation and final validation in the same subtraction order.
-        # The last flexible resource consumes the exact remaining delta.
+        # Reserve mandatory/fixed power from resources later in the list.
         reserved = [0.0] * (len(powers) + 1)
         for i in range(len(powers) - 1, -1, -1):
             reserved[i] = powers[i] + reserved[i + 1]

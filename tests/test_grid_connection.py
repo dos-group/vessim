@@ -324,3 +324,31 @@ def test_default_policy_closes_fractional_delta_with_explicit_grid():
     policy = vs.DefaultDispatchPolicy()
     assert policy.apply(0.3, 60, [battery, grid]) is None
     assert 0.3 - battery.current_power - grid.current_power == 0
+
+
+@pytest.mark.parametrize("grid_first", [True, False])
+@pytest.mark.parametrize("power", [-1e9, -1000.0, 1000.0, 1e9])
+def test_fixed_charge_balances_in_either_dispatch_order(grid_first, power):
+    grid = vs.GridConnection()
+    battery = vs.SimpleBattery("battery", 1)
+    resources = [grid, battery] if grid_first else [battery, grid]
+    env = make_environment(power, resources, vs.DefaultDispatchPolicy(charge_power=0.1))
+    env.run(60)
+    assert grid.current_power == power - 0.1
+    assert battery.current_power == 0.1
+    assert math.fsum([grid.current_power, battery.current_power]) == power
+
+
+def test_fixed_charge_rejects_import_limit_one_ulp_too_low():
+    grid = vs.GridConnection(max_import=math.nextafter(1000.1, 0))
+    battery = vs.SimpleBattery("battery", 1)
+    env = make_environment(-1000, [grid, battery], vs.DefaultDispatchPolicy(charge_power=0.1))
+    with pytest.raises(RuntimeError, match="Unmet demand"):
+        env.run(60)
+    assert grid.current_power == battery.current_power == 0
+
+
+@pytest.mark.parametrize("power", [-1e-20, 1e-20])
+def test_no_absolute_tolerance_for_unserved_power(power):
+    with pytest.raises(RuntimeError, match="dispatch must balance exactly"):
+        make_environment(power, []).run(60)
