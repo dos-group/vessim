@@ -73,11 +73,14 @@ For example, feed measured server demand into Vessim using [`vs.PrometheusSignal
 power = vs.PrometheusSignal(
     url="http://localhost:9090",
     query="server_power_watts",
+    max_age=30,
 )
 datacenter = vs.Consumer("datacenter", signal=power)
 ```
 
-Use this consumer in your live environment and replace the query with a power metric from your monitoring setup.
+Replace the query with your server's power metric.
+The simulation waits for the first reading. If Prometheus becomes unavailable, this example uses the last reading for up to 30 seconds.
+The next read after that limit raises `RuntimeError`.
 For other data sources, implement a [custom live signal](signals.md#live-signals).
 
 The [server-monitoring example](https://github.com/dos-group/vessim/blob/main/examples/live_server_monitoring.py) includes a Prometheus setup and optional Grafana dashboards.

@@ -24,12 +24,14 @@ These signals require the `live` extra (`pip install 'vessim[live]'`).
 See the [Live simulation](../concepts/live.md) page for setup and usage.
 
 Live signals require `Environment.live()` and poll in the background.
-They return zero until the first reading and retain the last value if polling fails.
-There is no automatic freshness check.
+Startup waits for the first finite reading and propagates any failure.
+Later failures log a warning and retain the last reading. Polling continues.
+By default the cached value has no expiry. Set `max_age` in seconds to raise a `RuntimeError` on a stale read.
+The `age` property measures time since Vessim received the reading. The source may have collected it earlier.
 Custom `_fetch_current_value()` implementations should use bounded request timeouts.
 
 ::: vessim.LiveSignal
     options:
-      members: [at, start, finalize, _fetch_current_value]
+      members: [at, age, start, finalize, _fetch_current_value]
 ::: vessim.PrometheusSignal
 ::: vessim.WatttimeSignal
