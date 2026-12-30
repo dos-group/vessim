@@ -539,11 +539,15 @@ class PrometheusSignal(LiveSignal):
 
 
 class WatttimeSignal(LiveSignal):
-    """Real-time carbon intensity signal from WattTime API.
+    """WattTime's relative marginal emissions index for scheduling.
 
-    This signal fetches real-time marginal carbon intensity data from the WattTime API.
-    It requires username and password. If the login fails (e.g., user doesn't exist),
-    it will prompt the user to confirm auto-registration and request an email address.
+    The index ranks the current marginal operating emissions rate against the
+    next 24 hours of forecasts for the same region. Values range from 0
+    (cleanest) to 100 (dirtiest). Use a separate rate in kgCO2e/kWh for
+    GridImportEmissions.
+
+    If login returns HTTP 403, the signal prompts for confirmation and an
+    email address to register an account.
 
     Args:
         username: WattTime API username
@@ -698,10 +702,7 @@ class WatttimeSignal(LiveSignal):
         return region
 
     def _fetch_current_value(self) -> float:
-        """Fetch current carbon intensity from WattTime API.
-
-        Returns:
-            Current marginal carbon intensity in lbs CO2/MWh
+        """Fetch the current WattTime percentile (0–100).
 
         Raises:
             requests.HTTPError: If API request fails
@@ -709,7 +710,6 @@ class WatttimeSignal(LiveSignal):
         """
         token = self._get_token()
 
-        # Get current carbon intensity
         index_url = f"{self._base_url}/v3/signal-index"
         headers = {"Authorization": f"Bearer {token}"}
         params = {"region": self._region, "signal_type": "co2_moer"}

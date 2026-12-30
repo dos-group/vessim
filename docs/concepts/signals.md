@@ -73,6 +73,11 @@ Live signals read measurements from a running system.
 For example, [`vs.PrometheusSignal`](../api_reference/signal.md#vessim.PrometheusSignal) can supply measured server power from Prometheus.
 See [live measurements](live.md#use-live-measurements) for setup and an example.
 
+[`vs.WatttimeSignal`](../api_reference/signal.md#vessim.WatttimeSignal) returns the [WattTime emissions index](https://docs.watttime.org/).
+It ranks the current marginal emissions rate against the next 24 hours of forecasts in the same region, from 0 (cleanest) to 100 (dirtiest).
+A scheduler can use a low percentile to start flexible jobs.
+To [calculate emissions](results.md#costs-and-emissions), supply a separate rate in kgCO₂e/kWh.
+
 ## Custom signals
 
 To calculate an input yourself, implement [`vs.Signal.at()`](../api_reference/signal.md#vessim.Signal.at) as a function of elapsed simulation time in seconds:
