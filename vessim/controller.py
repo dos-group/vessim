@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import math
 import multiprocessing
+import secrets
 import time
 from abc import ABC, abstractmethod
 from datetime import datetime
 from typing import Optional, TYPE_CHECKING
 
 from vessim.signal import Signal
-
 
 if TYPE_CHECKING:
     from vessim.environment import Environment
@@ -89,6 +89,9 @@ class Api(Controller):
         export_prometheus: Whether to export metrics to Prometheus. Defaults to False.
         broker_port: The port on which the API broker should run. Defaults to 8700.
         request_timeout: Timeout in seconds for broker readiness and HTTP requests.
+        broker_host: Bind to 127.0.0.1 by default. Use 0.0.0.0 only on a trusted network
+            where every client may read observations and change controls.
+        history_limit: Maximum observations retained per microgrid.
     """
 
     def __init__(
@@ -96,6 +99,8 @@ class Api(Controller):
         export_prometheus: bool = False,
         broker_port: int = 8700,
         request_timeout: float = 5.0,
+        broker_host: str = "127.0.0.1",
+        history_limit: int = 10_000,
     ):
         try:
             import requests
@@ -108,16 +113,35 @@ class Api(Controller):
 
         if not math.isfinite(request_timeout) or request_timeout <= 0:
             raise ValueError("request_timeout must be finite and positive.")
+        if broker_host not in ("127.0.0.1", "0.0.0.0"):
+            raise ValueError("broker_host must be 127.0.0.1 or 0.0.0.0.")
+        if type(history_limit) is not int or history_limit <= 0:
+            raise ValueError("history_limit must be a positive integer.")
+        self.history_limit = history_limit
+        self.broker_host = broker_host
         self.request_timeout = request_timeout
         self._session = self.requests.Session()
+        self._session.trust_env = False
+        self._token = secrets.token_urlsafe()
+        self._session.headers["X-Vessim-Internal"] = self._token
         self.broker_port = broker_port
-        self.broker_url = f"http://localhost:{broker_port}"
+        self.broker_url = f"http://127.0.0.1:{broker_port}"
         self.broker_process: Optional[multiprocessing.Process] = None
         self.export_prometheus = export_prometheus
         self.microgrids: dict[str, Microgrid] = {}
 
     def start(self, environment: Environment) -> None:
+        from vessim._controls import controls
+
         self.microgrids = dict(environment.microgrids)
+        self._targets: dict[str, dict[str, dict[str, object]]] = {
+            name: {
+                "actor": {a.name: a for a in mg.actors},
+                "dispatchable": {d.name: d for d in mg.dispatchables},
+                "policy": {"": mg.policy},
+            }
+            for name, mg in self.microgrids.items()
+        }
         self._start_broker()
         for mg_name, mg in self.microgrids.items():
             config = {
@@ -139,7 +163,13 @@ class Api(Controller):
             }
             response = self._session.post(
                 f"{self.broker_url}/internal/microgrids/{mg_name}",
-                json=config,
+                json={
+                    "config": config,
+                    "controls": {
+                        kind: {name: controls(obj) for name, obj in targets.items()}
+                        for kind, targets in self._targets[mg_name].items()
+                    },
+                },
                 timeout=self.request_timeout,
             )
             response.raise_for_status()
@@ -149,7 +179,15 @@ class Api(Controller):
         from vessim._broker import run_broker
 
         self.broker_process = multiprocessing.Process(
-            target=run_broker, args=(self.broker_port, self.export_prometheus), daemon=True
+            target=run_broker,
+            args=(
+                self.broker_host,
+                self.broker_port,
+                self.export_prometheus,
+                self._token,
+                self.history_limit,
+            ),
+            daemon=True,
         )
         self.broker_process.start()
         deadline = time.monotonic() + self.request_timeout
@@ -158,7 +196,7 @@ class Api(Controller):
                 raise RuntimeError("The API broker exited during startup.")
             try:
                 response = self._session.get(
-                    f"{self.broker_url}/microgrids", timeout=min(0.2, self.request_timeout)
+                    f"{self.broker_url}/internal/ready", timeout=min(0.2, self.request_timeout)
                 )
                 response.raise_for_status()
                 break
@@ -176,29 +214,13 @@ class Api(Controller):
         )
         response.raise_for_status()
         commands = response.json().get("commands", [])
+        from vessim._controls import controls, parse_control
+
         for cmd in commands:
-            if cmd.get("type") == "set_parameter":
-                microgrid_name = cmd.get("microgrid")
-                if microgrid_name not in self.microgrids:
-                    continue
-
-                mg = self.microgrids[microgrid_name]
-                target = cmd.get("target")
-                prop = cmd.get("property")
-                val = cmd.get("value")
-
-                if target == "dispatchable":
-                    target_name = cmd.get("target_name")
-                    d = next((d for d in mg.dispatchables if d.name == target_name), None)
-                    if d:
-                        setattr(d, prop, val)
-                elif target == "policy":
-                    setattr(mg.policy, prop, val)
-                elif target == "actor":
-                    actor_name = cmd.get("target_name")
-                    actor = next((a for a in mg.actors if a.name == actor_name), None)
-                    if actor and prop == "signal":
-                        actor.signal = val
+            obj = self._targets[cmd["microgrid"]][cmd["target"]][cmd["name"]]
+            prop = cmd["property"]
+            value = parse_control(controls(obj), prop, cmd["value"])
+            setattr(obj, prop, value)
 
         for mg_name, mg_state in microgrid_states.items():
             response = self._session.post(
