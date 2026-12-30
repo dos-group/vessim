@@ -438,7 +438,7 @@ class ClcBattery(Storage):
             or number_of_cells <= 0
         ):
             raise ValueError("number_of_cells must be a positive integer.")
-        for key, value in {
+        self._cell_config = {
             "nom_voltage": nom_voltage,
             "u_1": u_1,
             "v_1": v_1,
@@ -450,7 +450,8 @@ class ClcBattery(Storage):
             "eta_c": eta_c,
             "discharging_current_cutoff": discharging_current_cutoff,
             "charging_current_cutoff": charging_current_cutoff,
-        }.items():
+        }
+        for key, value in self._cell_config.items():
             require_finite(value, key)
         if nom_voltage <= 0 or v_2 <= 0:
             raise ValueError("nom_voltage and v_2 (cell capacity) must be positive.")
@@ -584,6 +585,8 @@ class ClcBattery(Storage):
 
     def config(self) -> dict:
         return {
+            **self._cell_config,
+            "number_of_cells": self.number_of_cells,
             "capacity": self.v_2 * self.number_of_cells,
             "min_soc": self.min_soc,
         }

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import math
 import time
 from copy import copy
@@ -124,6 +125,9 @@ class Trace(Signal):
         self._on_overflow = on_overflow
         self.default_column = column
         self.repr_ = repr_
+        self._scale = 1.0
+        self._anchor: Optional[str] = None
+        self._digests: dict[str, str] = {}
 
         if not isinstance(data, (pd.Series, pd.DataFrame)):
             raise ValueError(f"Incompatible type {type(data)} for 'data'.")
@@ -145,6 +149,7 @@ class Trace(Signal):
                     f"anchor={anchor_ts!s} is not present in the data's index. "
                     f"anchor must match an existing row exactly."
                 )
+            self._anchor = anchor_ts.isoformat()
             data = data.loc[raw_index >= anchor_ts]
             assert isinstance(data.index, pd.DatetimeIndex)
             offsets_array = (data.index - anchor_ts).to_numpy().astype("timedelta64[ns]")
@@ -278,14 +283,47 @@ class Trace(Signal):
                     "or valid timestamps."
                 ) from exc
 
-        return cls(
+        trace = cls(
             df,
             anchor=anchor,
             on_overflow=on_overflow,
             column=column,
             fill_method=fill_method,
-            repr_=str(path),
+            repr_=Path(path).name,
         )
+        trace._scale = float(scale)
+        return trace
+
+    def _column_config(self, name: str) -> dict:
+        offsets, values = self._offsets[name]
+        # select() shares the immutable arrays and their digests across runs.
+        if name not in self._digests:
+            digest = hashlib.sha256()
+            digest.update(offsets.astype("<i8", copy=False))
+            digest.update(values.astype("<f8", copy=False))
+            self._digests[name] = digest.hexdigest()
+        return {
+            "samples": len(offsets),
+            "last_offset_ns": int(offsets[-1]),
+            "sha256": self._digests[name],
+        }
+
+    def config(self) -> dict:
+        """Describe the effective samples and lookup settings for experiment records."""
+        column = self.default_column
+        if column is None and len(self._offsets) == 1:
+            column = next(iter(self._offsets))
+        config = {
+            "column": column,
+            "scale": self._scale,
+            "anchor": self._anchor,
+            "fill_method": self._fill_method,
+            "on_overflow": self._on_overflow,
+        }
+        if column is None:
+            # Custom actors can select a column at sampling time.
+            return {**config, "columns": {k: self._column_config(k) for k in self._offsets}}
+        return {**config, **self._column_config(column)}
 
     def columns(self) -> list:
         """Returns a list of all available columns."""

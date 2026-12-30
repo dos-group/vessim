@@ -5,21 +5,35 @@ import multiprocessing
 import time
 from abc import ABC, abstractmethod
 from datetime import datetime
+from functools import lru_cache
+from importlib.metadata import PackageNotFoundError, version
 from typing import Optional, TYPE_CHECKING
 
+from vessim.dispatchable import SimpleBattery, ClcBattery
 from vessim.signal import Signal
-
 
 if TYPE_CHECKING:
     from vessim.environment import Environment
     from vessim.microgrid import Microgrid, MicrogridState
 
 
+@lru_cache(maxsize=1)
+def _vessim_version() -> Optional[str]:
+    try:
+        return version("vessim")
+    except PackageNotFoundError:
+        return None
+
+
 def _build_experiment_config(environment: Environment) -> dict:
     """Build the static experiment configuration dict shared by loggers."""
+    from vessim.signal import Trace
+
     return {
         "environment": {
             "name": environment.name,
+            "vessim_version": _vessim_version(),
+            "controllers": [type(c).__name__ for c in environment.controllers],
             "sim_start": str(environment.sim_start),
             "step_size": environment.step_size,
             "backend": environment.backend,
@@ -29,7 +43,16 @@ def _build_experiment_config(environment: Environment) -> dict:
             mg.name: {
                 "actors": [actor.config() for actor in mg.actors],
                 "dispatchables": [
-                    {"name": d.name, "type": d.__class__.__name__, **d.config()}
+                    {
+                        "name": d.name,
+                        "type": d.__class__.__name__,
+                        **d.config(),
+                        **(
+                            {"initial_soc": d.soc()}
+                            if isinstance(d, (SimpleBattery, ClcBattery))
+                            else {}
+                        ),
+                    }
                     for d in mg.dispatchables
                 ],
                 "policy": {
@@ -44,6 +67,11 @@ def _build_experiment_config(environment: Environment) -> dict:
                     if mg.grid_signals
                     else None
                 ),
+                "grid_traces": {
+                    name: signal.config()
+                    for name, signal in (mg.grid_signals or {}).items()
+                    if isinstance(signal, Trace)
+                },
                 "coords": mg.coords,
             }
             for mg in environment.microgrids.values()
