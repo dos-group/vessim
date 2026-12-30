@@ -174,7 +174,7 @@ class Microgrid:
             require_finite(d.current_power, f"Power setpoint for '{d.name}'")
             if not lo <= d.current_power <= hi:
                 raise ValueError(f"Policy set power outside the feasible range for '{d.name}'.")
-        require_balanced(self.p_delta, (d.current_power for d in self.dispatchables))
+        require_balanced(self.p_delta, [d.current_power for d in self.dispatchables])
         self.p_grid = sum(
             d.current_power for d in self.dispatchables if isinstance(d, GridConnection)
         )
