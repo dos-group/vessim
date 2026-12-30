@@ -15,6 +15,7 @@ from uuid import uuid4
 from vessim._experiment import ExperimentResult
 from vessim._util import flatten_dict
 from vessim.controller import Controller, _build_experiment_config
+from vessim.dispatchable import SimpleBattery, ClcBattery
 from vessim.metrics import Metric
 
 if TYPE_CHECKING:
@@ -294,6 +295,24 @@ class Recorder(Controller):
                 "wall_time": time.perf_counter() - self._started,
             }
         )
+        run = self._environment.result
+        if run is not None and run.states:
+            # Final integration happens after the last recorded tick.
+            terminal = {}
+            for name, grid in self._environment.microgrids.items():
+                states = run.states[name]["dispatch_states"]
+                batteries = {
+                    d.name: {
+                        "soc": states[d.name]["soc"],
+                        "charge_wh": states[d.name]["charge_level"],
+                    }
+                    for d in grid.dispatchables
+                    if type(d) in (SimpleBattery, ClcBattery)
+                }
+                if batteries:
+                    terminal[name] = batteries
+            if terminal:
+                self.result.execution["final_batteries"] = terminal
         if self.output is not None:
             self._publish()
 

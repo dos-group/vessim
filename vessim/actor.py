@@ -4,7 +4,7 @@ from datetime import timedelta
 from typing import Optional
 
 from vessim._util import require_finite
-from vessim.signal import Signal, StaticSignal
+from vessim.signal import Signal, StaticSignal, Trace
 
 
 class Actor:
@@ -70,6 +70,7 @@ class Actor:
             "name": self.name,
             "type": type(self).__name__,
             "signal": str(self.signal),
+            **({"trace": self.signal.config()} if isinstance(self.signal, Trace) else {}),
             "step_size": self.step_size,
         }
 

@@ -44,6 +44,15 @@ result = vs.ExperimentResult.load("results/experiment")
 print(result.metrics["microgrids"]["site"]["grid_import"])
 ```
 
+To compare inputs, check each actor's `trace` entry and the microgrid's `grid_traces` in `result.config["microgrids"]`.
+These entries record the selected column, sample count, final offset, scale, anchor, fill method and a SHA-256 digest.
+The digest covers the sorted offsets in nanoseconds followed by the scaled values, encoded as little-endian int64 and float64 arrays.
+The recorder keeps the CSV filename and omits its directory. Keep the original data for reruns.
+
+Each built-in battery records its starting `initial_soc` in the microgrid's `dispatchables`.
+The last time-series row precedes the final interval. For the charge after that interval, read `result.execution["final_batteries"][site][battery]` with the microgrid and battery names.
+It contains `soc` and `charge_wh` for completed runs with at least one step.
+
 You can also attach information calculated outside the simulation, such as an equipment cost, and save it with the result:
 
 ```python
