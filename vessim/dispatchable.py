@@ -260,11 +260,21 @@ class SimpleBattery(Storage):
                 raise ValueError("Battery c_rate must be nonnegative.")
         self.capacity = capacity
         _soc_range(initial_soc, "initial_soc")
-        self.charge_level = capacity * initial_soc
+        self._charge_ws = capacity * initial_soc * 3600
         self._soc = initial_soc
         _soc_range(min_soc, "min_soc")
         self.min_soc = self._dispatch_min_soc = min_soc
         self.c_rate = self._dispatch_c_rate = c_rate
+
+    @property
+    def charge_level(self) -> float:
+        """Stored energy in Wh. Integrate in watt-seconds to avoid rounding each step."""
+        return self._charge_ws / 3600
+
+    @charge_level.setter
+    def charge_level(self, value: float) -> None:
+        self._charge_ws = value * 3600
+        self._soc = value / self.capacity
 
     def _set_power_in_range(
         self, power: float, duration: float, bounds: tuple[float, float]
@@ -288,7 +298,7 @@ class SimpleBattery(Storage):
             min_power = 0.0
         else:
             # Energy-limited: can only discharge down to min_soc
-            energy_available = (self.charge_level - self.min_soc * self.capacity) * 3600  # Ws
+            energy_available = self._charge_ws - self.min_soc * self.capacity * 3600
             energy_limited = -energy_available / duration if duration > 0 else 0.0
             if self.c_rate is not None:
                 min_power = max(energy_limited, -(self.c_rate * self.capacity))
@@ -300,7 +310,7 @@ class SimpleBattery(Storage):
             max_power = 0.0
         else:
             # Energy-limited: can only charge up to capacity
-            energy_headroom = (self.capacity - self.charge_level) * 3600  # Ws
+            energy_headroom = self.capacity * 3600 - self._charge_ws
             energy_limited = energy_headroom / duration if duration > 0 else 0.0
             if self.c_rate is not None:
                 max_power = min(energy_limited, self.c_rate * self.capacity)
@@ -336,18 +346,15 @@ class SimpleBattery(Storage):
                 )
                 power = -max_power
 
-        charged_energy = power * duration
-        new_charge_level = self.charge_level + charged_energy / 3600
-
-        abs_min_soc = self._dispatch_min_soc * self.capacity
-        if power < 0 and new_charge_level < abs_min_soc:
-            self.charge_level = abs_min_soc
+        self._charge_ws += power * duration
+        reserve_ws = self._dispatch_min_soc * self.capacity * 3600
+        if power < 0 and self._charge_ws <= reserve_ws:
+            self._charge_ws = reserve_ws
             self._soc = self._dispatch_min_soc
-        elif new_charge_level > self.capacity:
-            self.charge_level = self.capacity
+        elif self._charge_ws >= self.capacity * 3600:
+            self._charge_ws = self.capacity * 3600
             self._soc = 1.0
         else:
-            self.charge_level = new_charge_level
             self._soc = self.charge_level / self.capacity
 
     def soc(self) -> float:

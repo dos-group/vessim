@@ -471,3 +471,27 @@ def test_signal_start_failure_closes_all_inputs(backend):
         env.run(1)
     env.close()
     assert events == [("load", "start"), ("load", "close"), ("price", "close")]
+
+
+@pytest.mark.parametrize("step_size", [60, 300, 600, 3600])
+@pytest.mark.parametrize("charging", [False, True])
+def test_exact_battery_energy_budget(backend, step_size, charging):
+    env = vs.Environment("2027-01-01", step_size=step_size, backend=backend)
+    battery = vs.SimpleBattery("battery", 500_000, initial_soc=0.2 if charging else 1, min_soc=0.2)
+    grid = vs.GridConnection(max_import=800_000, max_export=800_000)
+    actor = vs.Producer("solar", 1_000_000) if charging else vs.Consumer("load", 1_000_000)
+    env.add_microgrid([actor], [grid, battery], name="site")
+
+    env.run(7200)
+    assert battery.charge_level == (500_000 if charging else 100_000)
+    assert battery.soc() == (1 if charging else 0.2)
+
+
+def test_real_battery_shortfall_still_fails(backend):
+    env = vs.Environment("2027-01-01", step_size=300, backend=backend)
+    battery = vs.SimpleBattery("battery", 500_000, initial_soc=1, min_soc=0.2)
+    grid = vs.GridConnection(max_import=799_999)
+    env.add_microgrid([vs.Consumer("load", 1_000_000)], [grid, battery], name="site")
+
+    with pytest.raises(RuntimeError, match="Unmet demand"):
+        env.run(7200)
