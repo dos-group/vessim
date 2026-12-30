@@ -11,6 +11,7 @@ from typing import Any, Optional, Literal
 
 import numpy as np
 import pandas as pd
+from loguru import logger
 
 from vessim._util import require_finite
 
@@ -374,9 +375,12 @@ class LiveSignal(Signal):
     Args:
         update_interval: Interval in seconds between data updates
         timeout: Request timeout in seconds for external calls
+        max_age: Maximum age of a cached reading in seconds. Defaults to no limit.
     """
 
-    def __init__(self, update_interval: float = 5.0, timeout: float = 10.0):
+    def __init__(
+        self, update_interval: float = 5.0, timeout: float = 10.0, max_age: Optional[float] = None
+    ):
         if (
             not math.isfinite(update_interval)
             or not math.isfinite(timeout)
@@ -386,17 +390,22 @@ class LiveSignal(Signal):
             raise ValueError("update_interval and timeout must be finite and positive.")
         self.update_interval = update_interval
         self.timeout = timeout
-        self._last_update: Optional[float] = None
-        self._cached_value: float = 0.0
+        if max_age is not None:
+            require_finite(max_age, "max_age")
+            if max_age <= 0:
+                raise ValueError("max_age must be positive.")
+        self.max_age = max_age
+        self._sample: Optional[tuple[float, float]] = None
         self._stop = Event()
         self._thread: Optional[Thread] = None
 
     def start(self) -> None:
-        """Start background polling when the environment starts using this signal."""
+        """Fetch the first reading synchronously, then start background polling."""
         if self._stop.is_set():
             raise RuntimeError("A closed live signal cannot be reused. Create a new signal.")
         if self._thread is None:
             self._initialize()
+            self._refresh()
             self._thread = Thread(
                 target=self._poll, daemon=True, name=f"vessim-{type(self).__name__}"
             )
@@ -423,26 +432,44 @@ class LiveSignal(Signal):
             Exception: Any exception that occurs during data fetching
         """
 
+    def _refresh(self) -> None:
+        value = self._fetch_current_value()
+        require_finite(value, "Live signal reading")
+        self._sample = (value, time.monotonic())
+
     def _poll(self) -> None:
-        while not self._stop.is_set():
+        failed = False
+        while not self._stop.wait(self.update_interval):
             try:
-                self._cached_value = self._fetch_current_value()
-                self._last_update = time.time()
-            except Exception:
-                pass  # Retain the last observation if a source is temporarily unavailable.
-            if self._stop.wait(self.update_interval):
-                break
+                self._refresh()
+            except Exception as exc:
+                if not failed:
+                    logger.warning(
+                        "{} poll failed ({}), keeping the last reading",
+                        type(self).__name__,
+                        type(exc).__name__,
+                    )
+                failed = True
+            else:
+                if failed:
+                    logger.info("{} polling resumed", type(self).__name__)
+                failed = False
+
+    @property
+    def age(self) -> Optional[float]:
+        """Seconds since the last successful fetch, or None before the first reading."""
+        sample = self._sample
+        return None if sample is None else time.monotonic() - sample[1]
 
     def at(self, elapsed: Optional[timedelta | float] = None) -> float:
-        """Return the current cached value.
-
-        Args:
-            elapsed: Elapsed time since `sim_start` (ignored for real-time data).
-
-        Returns:
-            Current cached value
-        """
-        return self._cached_value
+        """Return the last reading, raising RuntimeError if missing or older than max_age."""
+        sample = self._sample
+        if sample is None:
+            raise RuntimeError(f"{type(self).__name__} has no reading. Call start() first.")
+        value, received = sample
+        if self.max_age is not None and time.monotonic() - received > self.max_age:
+            raise RuntimeError(f"{type(self).__name__} reading exceeds max_age={self.max_age}s.")
+        return value
 
     def finalize(self) -> None:
         """Stop background polling and clean up resources."""
@@ -461,6 +488,7 @@ class PrometheusSignal(LiveSignal):
         timeout: Request timeout in seconds
         username: Username for HTTP Basic Authentication (optional)
         password: Password for HTTP Basic Authentication (optional)
+        max_age: Maximum age of a cached reading in seconds. Defaults to no limit.
     """
 
     def __init__(
@@ -471,6 +499,7 @@ class PrometheusSignal(LiveSignal):
         password: Optional[str] = None,
         update_interval: float = 10,
         timeout: float = 10,
+        max_age: Optional[float] = None,
     ):
         try:
             import requests
@@ -491,7 +520,7 @@ class PrometheusSignal(LiveSignal):
         if username and password:
             self._auth = requests.auth.HTTPBasicAuth(username, password)
 
-        super().__init__(update_interval=update_interval, timeout=timeout)
+        super().__init__(update_interval=update_interval, timeout=timeout, max_age=max_age)
 
     def _initialize(self) -> None:
         self._validate_connection()
@@ -560,6 +589,7 @@ class WatttimeSignal(LiveSignal):
         update_interval: Interval in seconds between API calls (default: 300 seconds as
             WattTime updates every 5 minutes)
         timeout: Request timeout in seconds
+        max_age: Maximum age of a cached reading in seconds. Defaults to no limit.
     """
 
     def __init__(
@@ -571,6 +601,7 @@ class WatttimeSignal(LiveSignal):
         base_url: str = "https://api.watttime.org",
         update_interval: float = 300,
         timeout: float = 10,
+        max_age: Optional[float] = None,
     ) -> None:
         try:
             import requests
@@ -598,7 +629,7 @@ class WatttimeSignal(LiveSignal):
 
         self._region = region
         self._location = location
-        super().__init__(update_interval=update_interval, timeout=timeout)
+        super().__init__(update_interval=update_interval, timeout=timeout, max_age=max_age)
 
     def _initialize(self) -> None:
         self._get_token()
