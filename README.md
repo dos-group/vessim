@@ -83,15 +83,15 @@ To [connect external simulators](https://vessim.readthedocs.io/en/latest/concept
 
 ## Projects using Vessim
 
-- [WAVE](https://github.com/wave-hpc/wave) — Workload-aware HPC simulation with heterogeneous compute nodes and renewable energy.
-- [Curtail-LLM](https://github.com/exalsius/curtail-llm) — Distributed LLM pretraining during renewable energy curtailment. [[arXiv ’26]](https://arxiv.org/abs/2602.22760)
-- [Vessim-Opt](https://github.com/dos-group/vessim-opt) — Optimizing datacenter microgrid configurations. [[SC Workshops ’25]](https://dl.acm.org/doi/10.1145/3731599.3767562)
-- [Vidur-Energy](https://github.com/ozcanmiraay/vidur-energy/tree/vidur-vessim-basic) — Estimating energy use and carbon emissions from LLM inference. [[PECS ’25]](https://arxiv.org/abs/2507.11417)
-- [FedZero](https://github.com/dos-group/fedzero) — Federated learning with excess renewable energy. [[e-Energy ’24]](https://dl.acm.org/doi/10.1145/3632775.3639589)
-- [Vessim ↔ PyPSA Dashboard](https://github.com/srriverar/vessim-pypsa-dashboard) — Interactive comparison of rule-based and optimized microgrid dispatch.
-- [fleaf](https://github.com/Impelon/fleaf) — Federated learning with simulated microgrids and live power measurements. [[Thesis]](https://github.com/Impelon/fleaf/blob/main/writing/thesis.pdf)
-- [Vessim Kubernetes Carbon Scheduler](https://github.com/git-user-wh/vessim-k8s-carbon-scheduler) — Integrating simulated microgrids into Kubernetes scheduling.
-- [Carbon-Aware K8s Scheduler](https://github.com/PheonBest/carbon-aware-k8s-scheduler) — Adjusting pod placement based on carbon intensity.
+- [WAVE](https://github.com/wave-hpc/wave) : Workload-aware HPC simulation with heterogeneous compute nodes and renewable energy.
+- [Curtail-LLM](https://github.com/exalsius/curtail-llm) [[arXiv ’26]](https://arxiv.org/abs/2602.22760) : Distributed LLM pretraining during renewable energy curtailment.
+- [Vessim-Opt](https://github.com/dos-group/vessim-opt) [[SC Workshops ’25]](https://dl.acm.org/doi/10.1145/3731599.3767562) : Optimizing datacenter microgrid configurations.
+- [Vidur-Energy](https://github.com/ozcanmiraay/vidur-energy/tree/vidur-vessim-basic) [[PECS ’25]](https://arxiv.org/abs/2507.11417) : Estimating energy use and carbon emissions from LLM inference.
+- [FedZero](https://github.com/dos-group/fedzero) [[e-Energy ’24]](https://dl.acm.org/doi/10.1145/3632775.3639589) : Federated learning with excess renewable energy.
+- [Vessim ↔ PyPSA Dashboard](https://github.com/srriverar/vessim-pypsa-dashboard) : Interactive comparison of rule-based and optimized microgrid dispatch.
+- [fleaf](https://github.com/Impelon/fleaf) : Federated learning with simulated microgrids and live power measurements.(https://github.com/Impelon/fleaf/blob/main/writing/thesis.pdf)
+- [Vessim Kubernetes Carbon Scheduler](https://github.com/git-user-wh/vessim-k8s-carbon-scheduler) : Integrating simulated microgrids into Kubernetes scheduling.
+- [Carbon-Aware K8s Scheduler](https://github.com/PheonBest/carbon-aware-k8s-scheduler) : Adjusting pod placement based on carbon intensity.
 
 See the [full list of publications](https://vessim.readthedocs.io/en/latest/publications/).
 
@@ -99,10 +99,5 @@ See the [full list of publications](https://vessim.readthedocs.io/en/latest/publ
 
 If you use Vessim in your research, please cite the following paper.
 
-Philipp Wiesner, Ilja Behnke, Paul Kilian, Marvin Steinke, and Odej Kao.
-[**Vessim: A Testbed for Carbon-Aware Applications and Systems.**](https://dl.acm.org/doi/pdf/10.1145/3727200.3727210)
+> Philipp Wiesner, Ilja Behnke, Paul Kilian, Marvin Steinke, and Odej Kao. [**Vessim: A Testbed for Carbon-Aware Applications and Systems.**](https://dl.acm.org/doi/pdf/10.1145/3727200.3727210)
 *ACM SIGENERGY Energy Informatics Review 4 (5)*, 2024.
-
-## About
-
-Vessim was originally developed at the research group for [Distributed and Operating Systems](https://distributedsystems.berlin/) at TU Berlin. It is now maintained at the [Machine Learning Systems Lab](https://mlsys.cst.cam.ac.uk/) at the University of Cambridge.
