@@ -29,6 +29,11 @@ battery = vs.SimpleBattery("battery", capacity=1000, initial_soc=0.5, c_rate=0.5
 The simple model assumes ideal charging and discharging.
 [`vs.ClcBattery`](../api_reference/dispatchable.md#vessim.ClcBattery) adds conversion losses and current-dependent limits for more detailed battery simulations.
 
+Both models use `min_soc` as a discharge reserve.
+An empty 1 kWh battery with a 20% reserve must store 200 Wh before it can supply power.
+If a controller changes the reserve or the simple battery's `c_rate`, the new limit applies at the next dispatch.
+The current interval keeps its assigned power.
+
 ### Grid connections
 
 [`vs.GridConnection`](../api_reference/dispatchable.md#vessim.GridConnection) imports power to meet demand and exports surplus.

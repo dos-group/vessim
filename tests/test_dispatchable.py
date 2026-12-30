@@ -96,6 +96,15 @@ class TestSimpleBattery:
         lo, hi = battery.feasible_range(duration=3600)
         assert lo == 0.0  # Can't discharge further
 
+    def test_charge_gradually_below_reserve(self):
+        battery = vs.SimpleBattery("battery", capacity=1000, min_soc=0.2)
+        for watts, expected_wh in [(0, 0), (10, 10), (190, 200), (50, 250), (-50, 200)]:
+            battery.set_power(watts, 3600)
+            battery.step(3600)
+            assert battery.charge_level == pytest.approx(expected_wh)
+            assert battery.soc() == pytest.approx(expected_wh / 1000)
+            assert battery.feasible_range(3600)[0] == pytest.approx(min(0, 200 - expected_wh))
+
     def test_feasible_range_at_full(self):
         battery = vs.SimpleBattery(name="bat", capacity=100, initial_soc=1.0)
         lo, hi = battery.feasible_range(duration=3600)

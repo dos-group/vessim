@@ -234,9 +234,8 @@ class SimpleBattery(Storage):
         capacity: Battery's energy capacity in Wh.
         initial_soc: Initial battery state-of-charge (SoC). Has to be between 0 and 1.
             Defaults to 0.
-        min_soc: Minimum allowed SoC for the battery. Has to be between 0 and 1.
-            If current SoC is below or equal to the minimum SoC, battery is not discharged
-            further. Defaults to 0. Can be altered during simulation.
+        min_soc: Discharge reserve between 0 and 1. Defaults to 0. A battery
+            below reserve can charge normally. Changes apply at the next dispatch.
         c_rate: Optional C-rate, which defines the charge and discharge rate of the battery.
             A value of 1 limits power in W to the capacity in Wh, corresponding
             to a full charge or discharge in one hour. None imposes no power
@@ -264,8 +263,16 @@ class SimpleBattery(Storage):
         self.charge_level = capacity * initial_soc
         self._soc = initial_soc
         _soc_range(min_soc, "min_soc")
-        self.min_soc = min_soc
-        self.c_rate = c_rate
+        self.min_soc = self._dispatch_min_soc = min_soc
+        self.c_rate = self._dispatch_c_rate = c_rate
+
+    def _set_power_in_range(
+        self, power: float, duration: float, bounds: tuple[float, float]
+    ) -> None:
+        super()._set_power_in_range(power, duration, bounds)
+        # Controllers can change limits between dispatch and integration.
+        self._dispatch_min_soc = self.min_soc
+        self._dispatch_c_rate = self.c_rate
 
     def feasible_range(self, duration: float) -> tuple[float, float]:
         """Returns (min_power, max_power) achievable for the given duration.
@@ -311,11 +318,11 @@ class SimpleBattery(Storage):
         if power == 0.0:
             return
 
-        if self._soc <= self.min_soc and power <= 0.0:
+        if self._soc <= self._dispatch_min_soc and power < 0:
             return
 
-        if self.c_rate is not None:
-            max_power = self.c_rate * self.capacity
+        if self._dispatch_c_rate is not None:
+            max_power = self._dispatch_c_rate * self.capacity
             if power > max_power:
                 logger.info(
                     f"Trying to charge '{self.name}' with "
@@ -332,10 +339,10 @@ class SimpleBattery(Storage):
         charged_energy = power * duration
         new_charge_level = self.charge_level + charged_energy / 3600
 
-        abs_min_soc = self.min_soc * self.capacity
-        if new_charge_level < abs_min_soc:
+        abs_min_soc = self._dispatch_min_soc * self.capacity
+        if power < 0 and new_charge_level < abs_min_soc:
             self.charge_level = abs_min_soc
-            self._soc = self.min_soc
+            self._soc = self._dispatch_min_soc
         elif new_charge_level > self.capacity:
             self.charge_level = self.capacity
             self._soc = 1.0
@@ -383,8 +390,8 @@ class ClcBattery(Storage):
         number_of_cells: Number of cells in the battery pack. Defaults to 1.
         initial_soc: Initial battery state-of-charge (SoC). Has to be between 0 and 1.
             Defaults to 0.
-        min_soc: Minimum allowed SoC for the battery. Has to be between 0 and 1.
-            Defaults to 0. Can be altered during simulation.
+        min_soc: Discharge reserve between 0 and 1. Defaults to 0. A battery
+            below reserve can charge normally. Changes apply at the next dispatch.
         nom_voltage: Single cell nominal voltage in V. Defaults to 3.63V.
         u_1: Linear factor for lower energy limit of cell depending on applied discharge current.
             Defaults to -0.087Wh/A.
@@ -456,7 +463,7 @@ class ClcBattery(Storage):
         self._soc = initial_soc
         self.charge_level = self.v_2 * initial_soc  # Charge level of one cell
         _soc_range(min_soc, "min_soc")
-        self.min_soc = min_soc
+        self.min_soc = self._dispatch_min_soc = min_soc
         self.nom_voltage = nom_voltage
         self.alpha_d = alpha_d * self.v_2
         self.alpha_c = alpha_c * self.v_2
@@ -468,6 +475,12 @@ class ClcBattery(Storage):
         self.eta_c = eta_c
         self.discharging_power_cutoff = discharging_current_cutoff * self.nom_voltage
         self.charging_power_cutoff = charging_current_cutoff * self.nom_voltage
+
+    def _set_power_in_range(
+        self, power: float, duration: float, bounds: tuple[float, float]
+    ) -> None:
+        super()._set_power_in_range(power, duration, bounds)
+        self._dispatch_min_soc = self.min_soc
 
     def feasible_range(self, duration: float) -> tuple[float, float]:
         """Returns (min_power, max_power) based on CLC model constraints.
@@ -529,7 +542,7 @@ class ClcBattery(Storage):
         require_finite(power, f"Power setpoint for '{self.name}'")
         if power > 0:
             self._charge(power, duration)
-        elif power < 0 and self.soc() > self.min_soc:
+        elif power < 0 and self.soc() > self._dispatch_min_soc:
             self._discharge(power, duration)
 
     def _charge(self, power: float, duration: float) -> None:
@@ -561,9 +574,9 @@ class ClcBattery(Storage):
 
         discharge_energy = self.eta_d * (power / self.number_of_cells) * (duration / 3600)
 
-        if (self.charge_level + discharge_energy) < self.min_soc * self.v_2:
-            self.charge_level = self.v_2 * self.min_soc
-            self._soc = self.min_soc
+        if (self.charge_level + discharge_energy) < self._dispatch_min_soc * self.v_2:
+            self.charge_level = self.v_2 * self._dispatch_min_soc
+            self._soc = self._dispatch_min_soc
             return
 
         self.charge_level += discharge_energy

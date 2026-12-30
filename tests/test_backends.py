@@ -313,6 +313,61 @@ def test_clc_dispatch_respects_energy_available_above_min_soc(backend):
     assert rec.metrics["microgrids"]["site"]["grid_import"] == pytest.approx(2)
 
 
+@pytest.mark.parametrize("model", ["simple", "clc"])
+@pytest.mark.parametrize("horizon", [1800, 5400])
+def test_reserve_change_affects_only_future_dispatch(backend, model, horizon):
+    if model == "simple":
+        battery = vs.SimpleBattery("battery", 1000, initial_soc=0.5)
+        loss_factor = 1
+    else:
+        loss_factor = 1.1
+        battery = vs.ClcBattery(
+            "battery", number_of_cells=100, v_2=10, initial_soc=0.5, eta_d=loss_factor
+        )
+
+    class RaiseReserve(vs.Controller):
+        def step(self, now, states):
+            battery.min_soc = 0.6
+
+    env = vs.Environment("2026-01-01", step_size=3600, backend=backend)
+    env.add_microgrid([vs.Consumer("load", 100)], [battery, vs.GridConnection()], name="site")
+    env.add_controller(RaiseReserve())
+    rec = env.add_controller(vs.Recorder())
+    result = env.run(horizon)
+
+    supplied_wh = 100 * min(horizon, 3600) / 3600
+    expected_wh = 500 - supplied_wh * loss_factor
+    rows = [states["site"] for states in rec.log.values()]
+    assert rows[0]["dispatch_states"]["battery"]["charge_level"] == 500
+    assert rows[0]["p_grid"] == 0
+    if horizon > 3600:
+        assert rows[1]["dispatch_states"]["battery"]["charge_level"] == pytest.approx(expected_wh)
+        assert rows[1]["p_grid"] == -100
+    assert result.states["site"]["dispatch_states"]["battery"]["charge_level"] == pytest.approx(
+        expected_wh
+    )
+    assert rec.metrics["microgrids"]["site"]["grid_import"] == pytest.approx(
+        100 * horizon / 3600 - supplied_wh
+    )
+
+
+@pytest.mark.parametrize("power", [-100, 100])
+def test_c_rate_change_affects_only_future_dispatch(backend, power):
+    battery = vs.SimpleBattery("battery", 1000, initial_soc=0.5, c_rate=0.1)
+
+    class ReduceRate(vs.Controller):
+        def step(self, now, states):
+            battery.c_rate = 0.02
+
+    env = vs.Environment("2026-01-01", step_size=3600, backend=backend)
+    env.add_microgrid([vs.Actor("net", power)], [battery, vs.GridConnection()], name="site")
+    env.add_controller(ReduceRate())
+    rec = env.add_controller(vs.Recorder())
+    env.run(5400)
+    assert [states["site"]["p_grid"] for states in rec.log.values()] == [0, power * 0.8]
+    assert battery.charge_level == pytest.approx(500 + power * 1.1)
+
+
 @pytest.mark.parametrize("actor_period", [60, 120])
 def test_demand_response_changes_only_future_samples(backend, actor_period):
     datacenter = vs.Consumer("dc", signal=1000, step_size=actor_period)
