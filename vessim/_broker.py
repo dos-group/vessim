@@ -1,10 +1,13 @@
+import secrets
 import threading
-from collections import defaultdict
+from collections import deque
 from typing import Any
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, Response
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Response
 from fastapi.responses import HTMLResponse
+
+from vessim._controls import parse_control
 
 
 class PrometheusMetrics:
@@ -84,14 +87,19 @@ class PrometheusMetrics:
 
 
 class Broker:
-    def __init__(self, export_prometheus: bool = False):
+    def __init__(self, token: str, history_limit: int, export_prometheus: bool = False):
+        self.token = token
+        self.history_limit = history_limit
+        self.controls: dict[str, dict] = {}
         self.microgrids: dict[str, dict] = {}
-        self.history: dict[str, list] = defaultdict(list)
+        self.history: dict[str, deque] = {}
         self.commands: list[dict] = []
         self.lock = threading.Lock()
         self.metrics = PrometheusMetrics() if export_prometheus else None
 
-    def add_microgrid(self, name: str, config: dict[str, Any]):
+    def add_microgrid(self, name: str, config: dict, controls: dict):
+        self.controls[name] = controls
+        self.history[name] = deque(maxlen=self.history_limit)
         self.microgrids[name] = config
 
     def push_data(self, microgrid_name: str, data: dict[str, Any]):
@@ -111,7 +119,7 @@ class Broker:
             self.commands.append(command)
 
 
-broker = Broker()
+broker: Broker
 app = FastAPI(title="Vessim API")
 
 
@@ -155,49 +163,44 @@ def get_microgrid_state(name: str):
 
 
 @app.get("/microgrids/{name}/history")
-def get_history(name: str, limit: int = 100):
+def get_history(name: str, limit: int = Query(100, ge=0)):
     if name not in broker.history:
         raise HTTPException(404, "Microgrid not found")
-    history = list(broker.history[name])
+    with broker.lock:
+        history = list(broker.history[name])
     return {"data": history[-limit:] if limit else history}
 
 
-@app.put("/microgrids/{name}/dispatchables/{dispatchable_name}/{prop}")
-def set_dispatchable_prop(name: str, dispatchable_name: str, prop: str, value: Any):
-    broker.add_command({
-        "type": "set_parameter",
-        "microgrid": name,
-        "target": "dispatchable",
-        "target_name": dispatchable_name,
-        "property": prop,
-        "value": value,
-    })
+def _queue(grid: str, target: str, name: str, prop: str, value: str):
+    if grid not in broker.controls:
+        raise HTTPException(404, "Microgrid not found")
+    fields = broker.controls[grid][target].get(name)
+    if fields is None:
+        raise HTTPException(404, f"Unknown {target}")
+    try:
+        parse_control(fields, prop, value)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+    broker.add_command(
+        {"microgrid": grid, "target": target, "name": name, "property": prop, "value": value}
+    )
     return {"status": "command queued"}
+
+
+@app.put("/microgrids/{name}/dispatchables/{dispatchable_name}/{prop}")
+def set_dispatchable_prop(name: str, dispatchable_name: str, prop: str, value: str):
+    return _queue(name, "dispatchable", dispatchable_name, prop, value)
 
 
 @app.put("/microgrids/{name}/policy/{prop}")
-def set_policy_prop(name: str, prop: str, value: Any):
-    broker.add_command({
-        "type": "set_parameter",
-        "microgrid": name,
-        "target": "policy",
-        "property": prop,
-        "value": value,
-    })
-    return {"status": "command queued"}
+def set_policy_prop(name: str, prop: str, value: str):
+    return _queue(name, "policy", "", prop, value)
 
 
 @app.put("/microgrids/{name}/actors/{actor_name}/signal")
-def set_actor_signal(name: str, actor_name: str, value: float):
-    broker.add_command({
-        "type": "set_parameter",
-        "microgrid": name,
-        "target": "actor",
-        "target_name": actor_name,
-        "property": "signal",
-        "value": value,
-    })
-    return {"status": "command queued"}
+def set_actor_signal(name: str, actor_name: str, value: str):
+    return _queue(name, "actor", actor_name, "signal", value)
 
 
 # Prometheus metrics endpoint
@@ -215,25 +218,42 @@ def get_prometheus_metrics():
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
-# Simulation-facing API
-@app.post("/internal/microgrids/{name}")
-def register_microgrid(name: str, config: dict[str, Any]):
-    broker.add_microgrid(name, config)
+def _require_controller(x_vessim_internal: str = Header("")):
+    if not secrets.compare_digest(x_vessim_internal.encode(), broker.token.encode()):
+        raise HTTPException(403, "Controller access required")
+
+
+internal = APIRouter(
+    prefix="/internal", dependencies=[Depends(_require_controller)], include_in_schema=False
+)
+
+
+@internal.get("/ready")
+def ready():
     return {"status": "ok"}
 
 
-@app.post("/internal/data/{microgrid_name}")
+@internal.post("/microgrids/{name}")
+def register_microgrid(name: str, config: dict, controls: dict):
+    broker.add_microgrid(name, config, controls)
+    return {"status": "ok"}
+
+
+@internal.post("/data/{microgrid_name}")
 def push_data(microgrid_name: str, data: dict[str, Any]):
     broker.push_data(microgrid_name, data)
     return {"status": "ok"}
 
 
-@app.get("/internal/commands")
+@internal.get("/commands")
 def get_commands():
     return {"commands": broker.get_commands()}
 
 
-def run_broker(port: int = 8700, export_prometheus: bool = False):
+app.include_router(internal)
+
+
+def run_broker(host: str, port: int, export_prometheus: bool, token: str, history_limit: int):
     global broker
-    broker = Broker(export_prometheus=export_prometheus)
-    uvicorn.run(app, host="0.0.0.0", port=port, log_level="warning")
+    broker = Broker(token, history_limit, export_prometheus)
+    uvicorn.run(app, host=host, port=port, log_level="warning")

@@ -82,6 +82,8 @@ For other data sources, implement a [custom live signal](signals.md#live-signals
 
 The [server-monitoring example](https://github.com/dos-group/vessim/blob/main/examples/live_server_monitoring.py) includes a Prometheus setup and optional Grafana dashboards.
 Use `Api(export_prometheus=True)` to expose simulation measurements for monitoring.
+If Docker cannot reach the local broker, pass `--broker-host 0.0.0.0` to the example on a trusted network.
+This also exposes the control API to other machines.
 
 ## Build a digital twin
 

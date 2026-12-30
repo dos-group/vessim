@@ -25,6 +25,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prometheus-url", default="http://localhost:9090")
     parser.add_argument("--broker-port", type=int, default=8700)
+    parser.add_argument(
+        "--broker-host",
+        choices=("127.0.0.1", "0.0.0.0"),
+        default="127.0.0.1",
+        help="Use 0.0.0.0 on a trusted network to expose metrics and controls to Docker.",
+    )
     parser.add_argument("--until", type=float, help="Optional duration in seconds")
     parser.add_argument("--backend", choices=["native", "mosaik"], default="native")
     args = parser.parse_args()
@@ -62,7 +68,11 @@ def main():
         )
 
         # The API controller exposes a REST API and a /metrics endpoint for Prometheus.
-        environment.add_controller(vs.Api(export_prometheus=True, broker_port=args.broker_port))
+        environment.add_controller(
+            vs.Api(
+                export_prometheus=True, broker_port=args.broker_port, broker_host=args.broker_host
+            )
+        )
 
         # Use curl or other tools to interact with the API while this call runs.
         environment.run(until=args.until)
